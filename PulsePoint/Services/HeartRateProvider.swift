@@ -456,7 +456,7 @@ final class HealthKitHeartRateProvider: NSObject, HeartRateProviding {
         workoutBuilderStorage = nil
 
         if let hkError = error as? HKError, hkError.code == .errorAnotherWorkoutSessionStarted {
-            // Another app (e.g. Runna) started or owns HKWorkoutSession; yield cleanly to Companion Mode!
+            // Another running app started or owns HKWorkoutSession; yield cleanly to Companion Mode!
             if anchoredQuery == nil {
                 startLiveHealthKitQueries(lookbackSeconds: 15)
             }

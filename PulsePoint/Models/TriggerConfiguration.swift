@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// How Activity Mode acquires Heart Rate when running alongside apps like Runna, NRC, or C25K.
+/// How Activity Mode acquires Heart Rate when running alongside third-party running apps.
 enum ActivityEnginePreference: String, Codable, CaseIterable, Identifiable, Sendable {
     case autoDetect = "auto_detect"
     case companionOnly = "companion_only"
@@ -20,11 +20,11 @@ enum ActivityEnginePreference: String, Codable, CaseIterable, Identifiable, Send
     var description: String {
         switch self {
         case .autoDetect:
-            return "Checks HealthKit for 8s first; stays passive if Runna/NRC is active, otherwise activates AirPods HR."
+            return "Checks HealthKit for 8s first; stays passive if another running app is active, otherwise activates AirPods HR."
         case .companionOnly:
-            return "Never starts an HKWorkoutSession. Relies on Runna, NRC, or Apple Fitness keeping AirPods active."
+            return "Never starts an HKWorkoutSession. Relies on your running app or Apple Fitness keeping AirPods active."
         case .standaloneOnly:
-            return "Always starts an HKWorkoutSession (best for C25K or solo runs without another HealthKit app)."
+            return "Always starts an HKWorkoutSession (best for solo runs or running apps without HealthKit sessions)."
         }
     }
 }

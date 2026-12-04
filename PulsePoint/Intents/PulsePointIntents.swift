@@ -25,7 +25,7 @@ struct SpeakHeartRateIntent: AppIntent {
 
 struct StartActivityModeIntent: AppIntent {
     static let title: LocalizedStringResource = "Start PulsePoint Activity Mode"
-    static let description = IntentDescription("Starts Activity Mode to announce heart rate cues alongside Runna or other running apps.")
+    static let description = IntentDescription("Starts Activity Mode to announce heart rate cues alongside running apps.")
     static let openAppWhenRun: Bool = false
 
     @MainActor

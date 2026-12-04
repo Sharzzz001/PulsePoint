@@ -60,7 +60,7 @@ struct SystemVolumeGuard: Sendable {
 }
 
 /// Manages speech callouts with just-in-time audio ducking, media coexistence, call handoff, and sleep volume memory.
-/// Intentionally avoids MPRemoteCommandCenter so Spotify, Apple Music, and Runna keep Lock Screen & stem controls.
+/// Intentionally avoids MPRemoteCommandCenter so media and running apps keep Lock Screen & stem controls.
 @Observable
 @MainActor
 final class AudioCoordinator: NSObject {

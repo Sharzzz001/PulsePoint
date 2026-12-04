@@ -73,9 +73,9 @@ struct TrackView: View {
             Image(systemName: "info.circle.fill")
                 .foregroundStyle(.blue)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Start Runna / NRC / C25K First")
+                Text("Start Your Running App First")
                     .font(.caption.weight(.semibold))
-                Text("Start your running app first, then tap Start here. Auto-Detect checks HealthKit for 8s so Runna is never interrupted, and music & calls keep working normally.")
+                Text("Start your running app first, then tap Start here. Auto-Detect checks HealthKit for 8s so active workouts are never interrupted, and music & calls keep working normally.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -238,7 +238,7 @@ struct TrackView: View {
 
             // Engine Mode Card
             VStack(alignment: .leading, spacing: 10) {
-                Text("Runna / NRC Coexistence Engine")
+                Text("Running App Coexistence Engine")
                     .font(.subheadline.weight(.semibold))
 
                 Picker("Engine", selection: $s.triggers.activityEnginePreference) {
@@ -253,7 +253,7 @@ struct TrackView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
-                Toggle("Discard Apple Health workout on stop (avoid duplicate Runna workouts)", isOn: $s.triggers.discardHealthWorkoutOnStop)
+                Toggle("Discard Apple Health workout on stop (avoid duplicate workouts)", isOn: $s.triggers.discardHealthWorkoutOnStop)
                     .font(.caption)
                     .disabled(coordinator.isSessionRunning)
             }

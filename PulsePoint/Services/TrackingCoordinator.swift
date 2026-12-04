@@ -336,7 +336,7 @@ final class TrackingCoordinator {
                 break
             case .probingExternalWorkout(let remaining):
                 lifecycleState = .probing(secondsRemaining: remaining)
-                statusBannerMessage = "Checking HealthKit for Runna / NRC (\(remaining)s)…"
+                statusBannerMessage = "Checking HealthKit for active running apps (\(remaining)s)…"
             case .active(let engine):
                 lifecycleState = .active
                 resolvedEngine = engine
