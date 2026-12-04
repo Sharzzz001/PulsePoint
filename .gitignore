@@ -1,0 +1,15 @@
+# Xcode & macOS
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.mobileprovision
+*.p12
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.moved-aside
+.build/

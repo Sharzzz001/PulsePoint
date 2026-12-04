@@ -1,0 +1,67 @@
+name: PulsePoint
+options:
+  bundleIdPrefix: com.pulsepoint
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon"
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: "AccentColor"
+
+targets:
+  PulsePoint:
+    type: application
+    platform: iOS
+    sources:
+      - path: PulsePoint
+        excludes:
+          - "Resources/*.plist"
+          - "Resources/*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pulsepoint.app
+        PRODUCT_NAME: PulsePoint
+        INFOPLIST_FILE: PulsePoint/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_ENTITLEMENTS: PulsePoint/Resources/PulsePoint.entitlements
+    scheme:
+      testTargets:
+        - PulsePointTests
+
+  PulsePointSideload:
+    type: application
+    platform: iOS
+    sources:
+      - path: PulsePoint
+        excludes:
+          - "Resources/*.plist"
+          - "Resources/*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pulsepoint.sideload
+        PRODUCT_NAME: PulsePoint
+        INFOPLIST_FILE: PulsePoint/Resources/InfoSideload.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_ENTITLEMENTS: PulsePoint/Resources/PulsePointSideload.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIDELOAD_NO_HEALTHKIT"
+
+  PulsePointTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PulsePointTests
+    dependencies:
+      - target: PulsePoint
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pulsepoint.tests
+        GENERATE_INFOPLIST_FILE: "YES"

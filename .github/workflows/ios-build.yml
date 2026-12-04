@@ -1,0 +1,145 @@
+name: Build and Test PulsePoint iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-package:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode and install XcodeGen
+        run: |
+          xcodebuild -version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate
+
+      - name: Resolve available iOS Simulator
+        id: sim
+        run: |
+          SIM_ID=$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for runtime, devices in sorted(data["devices"].items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      print(dev["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("No available iPhone simulator found")
+          PY
+          )
+          echo "id=$SIM_ID" >> "$GITHUB_OUTPUT"
+          echo "Selected simulator UDID: $SIM_ID"
+
+      - name: Run Unit Tests on iOS Simulator
+        run: |
+          xcodebuild test \
+            -project PulsePoint.xcodeproj \
+            -scheme PulsePoint \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.id }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Unsigned Sideload IPA (SideStore / LiveContainer)
+        run: |
+          xcodebuild build \
+            -project PulsePoint.xcodeproj \
+            -scheme PulsePointSideload \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/sideload \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p dist/sideload/Payload
+          cp -R build/sideload/Build/Products/Release-iphoneos/PulsePoint.app dist/sideload/Payload/
+          (cd dist/sideload && zip -qr ../PulsePoint-Sideload-unsigned.ipa Payload)
+
+      - name: Build Unsigned HealthKit IPA (Paid Cert / Xcode)
+        run: |
+          xcodebuild build \
+            -project PulsePoint.xcodeproj \
+            -scheme PulsePoint \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/healthkit \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p dist/healthkit/Payload
+          cp -R build/healthkit/Build/Products/Release-iphoneos/PulsePoint.app dist/healthkit/Payload/
+          (cd dist/healthkit && zip -qr ../PulsePoint-HealthKit-unsigned.ipa Payload)
+
+      - name: Optional Signed HealthKit IPA (when Apple Developer secrets exist)
+        if: ${{ secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_PROVISIONING_PROFILE != '' }}
+        env:
+          P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          KEYCHAIN_PASSWORD: temp_ci_keychain_password
+        run: |
+          set -euo pipefail
+          echo "$P12_BASE64" | base64 --decode > cert.p12
+          echo "$PROFILE_BASE64" | base64 --decode > profile.mobileprovision
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security import cert.p12 -k build.keychain -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i profile.mobileprovision)")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin <<< "$(security cms -D -i profile.mobileprovision)")
+          cp profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/"$PROFILE_UUID".mobileprovision
+
+          xcodebuild archive \
+            -project PulsePoint.xcodeproj \
+            -scheme PulsePoint \
+            -configuration Release \
+            -archivePath build/PulsePoint.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID"
+
+          cat > ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>development</string>
+            <key>teamID</key>
+            <string>$TEAM_ID</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.pulsepoint.app</key>
+              <string>$PROFILE_UUID</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild -exportArchive \
+            -archivePath build/PulsePoint.xcarchive \
+            -exportPath dist/signed \
+            -exportOptionsPlist ExportOptions.plist
+
+      - name: Upload IPA Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulsePoint-IPAs
+          path: |
+            dist/*.ipa
+            dist/signed/*.ipa
+          if-no-files-found: warn
