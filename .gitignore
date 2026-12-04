@@ -13,3 +13,4 @@ xcuserdata/
 *.xcuserstate
 *.moved-aside
 .build/
+IPAs/

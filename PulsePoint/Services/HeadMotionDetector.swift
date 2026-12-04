@@ -1,5 +1,6 @@
 @preconcurrency import CoreMotion
 import Foundation
+import Observation
 
 /// Pure-Swift processor separating intentional AirPods head nods & shakes from running stride bounce.
 struct HeadGestureProcessor: Sendable {
@@ -83,7 +84,6 @@ struct HeadGestureProcessor: Sendable {
                     nodPeakTime = nil
                     nodPeakSigned = 0
                 } else if elapsed >= 0.12 {
-                    // Look for return stroke past neutral or strong opposite pitch velocity
                     let returnedTowardNeutral = (nodPeakSigned < 0 && deltaPitch > -angleThresh * 0.25)
                         || (nodPeakSigned > 0 && deltaPitch < angleThresh * 0.25)
                     if returnedTowardNeutral {
@@ -173,106 +173,164 @@ struct HeadGestureProcessor: Sendable {
     }
 }
 
-/// Live wrapper streaming AirPods Pro / Headphone motion via CMHeadphoneMotionManager.
-@Observable
-@MainActor
-final class HeadMotionDetector: NSObject {
-    private(set) var isSupported: Bool = false
-    private(set) var isConnected: Bool = false
-    private(set) var isMonitoring: Bool = false
-    private(set) var lastGestureLabel: String?
-
+/// Nonisolated CoreMotion bridge isolating CMHeadphoneMotionManager & its delegate completely off @MainActor.
+/// Prevents Swift 6 runtime executor trap assertions when CoreMotion delivers callbacks from internal queues.
+private final class HeadMotionBridge: NSObject, CMHeadphoneMotionManagerDelegate, @unchecked Sendable {
     private let motionManager = CMHeadphoneMotionManager()
-    private let motionQueue: OperationQueue = {
-        let queue = OperationQueue()
-        queue.name = "com.pulsepoint.headmotion"
-        queue.qualityOfService = .userInteractive
-        return queue
-    }()
+    private var onConnectionChange: (@Sendable (Bool, Bool) -> Void)?
+    private var isUpdating = false
 
-    private var processor = HeadGestureProcessor()
-    private var currentConfig = TriggerConfiguration()
-    private var onGesture: ((HeadGestureProcessor.DetectedGesture) -> Void)?
-
-    override init() {
-        super.init()
-        isSupported = motionManager.isDeviceMotionAvailable
-        isConnected = motionManager.isConnectionStatusActive
+    func configure(onConnectionChange: @escaping @Sendable (Bool, Bool) -> Void) -> (supported: Bool, connected: Bool) {
+        self.onConnectionChange = onConnectionChange
         motionManager.delegate = self
+        return (motionManager.isDeviceMotionAvailable, motionManager.isConnectionStatusActive)
     }
 
-    func updateConfiguration(_ config: TriggerConfiguration) {
-        currentConfig = config
-    }
+    func startUpdates(
+        onSample: @escaping @Sendable (Double, Double, Double, Double, Double, Date) -> Void
+    ) -> Bool {
+        let auth = CMHeadphoneMotionManager.authorizationStatus()
+        guard auth != .denied && auth != .restricted else { return false }
+        guard motionManager.isDeviceMotionAvailable else { return false }
+        guard !isUpdating else { return true }
 
-    func start(config: TriggerConfiguration, onGesture: @escaping (HeadGestureProcessor.DetectedGesture) -> Void) {
-        self.currentConfig = config
-        self.onGesture = onGesture
-        isSupported = motionManager.isDeviceMotionAvailable
-        isConnected = motionManager.isConnectionStatusActive
-
-        guard motionManager.isDeviceMotionAvailable else { return }
-        guard !isMonitoring else { return }
-
-        processor.reset()
-        isMonitoring = true
-
-        motionManager.startDeviceMotionUpdates(to: motionQueue) { [weak self] motion, _ in
-            guard let motion else { return }
+        isUpdating = true
+        motionManager.startDeviceMotionUpdates(to: .main) { @Sendable [weak self] motion, error in
+            guard let self, self.isUpdating, error == nil, let motion else { return }
             let pitch = motion.attitude.pitch
             let yaw = motion.attitude.yaw
             let rotX = motion.rotationRate.x
             let rotY = motion.rotationRate.y
             let accel = motion.userAcceleration
             let accelMag = sqrt(accel.x * accel.x + accel.y * accel.y + accel.z * accel.z)
-            let now = Date()
+            onSample(pitch, yaw, rotX, rotY, accelMag, Date())
+        }
+        return true
+    }
 
+    func stopUpdates() {
+        guard isUpdating else { return }
+        isUpdating = false
+        motionManager.stopDeviceMotionUpdates()
+    }
+
+    func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+        let available = manager.isDeviceMotionAvailable
+        onConnectionChange?(true, available)
+    }
+
+    func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+        onConnectionChange?(false, manager.isDeviceMotionAvailable)
+    }
+}
+
+/// Observable MainActor facade managing AirPods head gesture detection for Activity Mode.
+@Observable
+@MainActor
+final class HeadMotionDetector {
+    private(set) var isSupported: Bool = false
+    private(set) var isConnected: Bool = false
+    private(set) var isMonitoring: Bool = false
+    private(set) var lastGestureLabel: String?
+
+    private let bridge = HeadMotionBridge()
+    private var processor = HeadGestureProcessor()
+    private var currentConfig = TriggerConfiguration()
+    private var onGesture: ((HeadGestureProcessor.DetectedGesture) -> Void)?
+    private var sessionActive = false
+
+    init() {
+        let status = bridge.configure { @Sendable [weak self] connected, supported in
             Task { @MainActor [weak self] in
-                guard let self, self.isMonitoring else { return }
-                let cfg = self.currentConfig
-                guard cfg.headNodEnabled || cfg.headShakeEnabled else { return }
+                self?.isConnected = connected
+                self?.isSupported = supported
+            }
+        }
+        isSupported = status.supported
+        isConnected = status.connected
+    }
 
-                if let detected = self.processor.processSample(
-                    timestamp: now,
+    func updateConfiguration(_ config: TriggerConfiguration) {
+        currentConfig = config
+        guard sessionActive else { return }
+        if config.headNodEnabled || config.headShakeEnabled {
+            beginMotionStreamIfNeeded()
+        } else {
+            endMotionStream()
+        }
+    }
+
+    func start(config: TriggerConfiguration, onGesture: @escaping (HeadGestureProcessor.DetectedGesture) -> Void) {
+        self.currentConfig = config
+        self.onGesture = onGesture
+        self.sessionActive = true
+
+        guard config.headNodEnabled || config.headShakeEnabled else {
+            endMotionStream()
+            return
+        }
+        beginMotionStreamIfNeeded()
+    }
+
+    func stop() {
+        sessionActive = false
+        endMotionStream()
+        onGesture = nil
+    }
+
+    private func beginMotionStreamIfNeeded() {
+        guard !isMonitoring else { return }
+        processor.reset()
+
+        let started = bridge.startUpdates { @Sendable [weak self] pitch, yaw, rotX, rotY, accelMag, timestamp in
+            Task { @MainActor [weak self] in
+                self?.handleMotionSample(
                     pitch: pitch,
                     yaw: yaw,
                     rotX: rotX,
                     rotY: rotY,
-                    userAccelMagnitude: accelMag,
-                    nodEnabled: cfg.headNodEnabled,
-                    nodDoubleRequired: cfg.headNodDoubleRequired,
-                    nodSensitivity: cfg.headNodSensitivity,
-                    shakeEnabled: cfg.headShakeEnabled,
-                    shakeSensitivity: cfg.headShakeSensitivity,
-                    cooldownSeconds: cfg.gestureCooldownSeconds
-                ) {
-                    self.lastGestureLabel = detected == .nod ? "Head Nod" : "Head Shake"
-                    self.onGesture?(detected)
-                }
+                    accelMag: accelMag,
+                    timestamp: timestamp
+                )
             }
         }
+        isMonitoring = started
     }
 
-    func stop() {
+    private func endMotionStream() {
         guard isMonitoring else { return }
         isMonitoring = false
-        motionManager.stopDeviceMotionUpdates()
-        onGesture = nil
-    }
-}
-
-extension HeadMotionDetector: CMHeadphoneMotionManagerDelegate {
-    nonisolated func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
-        let available = manager.isDeviceMotionAvailable
-        Task { @MainActor [weak self] in
-            self?.isConnected = true
-            self?.isSupported = available
-        }
+        bridge.stopUpdates()
     }
 
-    nonisolated func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
-        Task { @MainActor [weak self] in
-            self?.isConnected = false
+    private func handleMotionSample(
+        pitch: Double,
+        yaw: Double,
+        rotX: Double,
+        rotY: Double,
+        accelMag: Double,
+        timestamp: Date
+    ) {
+        guard isMonitoring else { return }
+        let cfg = currentConfig
+        guard cfg.headNodEnabled || cfg.headShakeEnabled else { return }
+
+        if let detected = processor.processSample(
+            timestamp: timestamp,
+            pitch: pitch,
+            yaw: yaw,
+            rotX: rotX,
+            rotY: rotY,
+            userAccelMagnitude: accelMag,
+            nodEnabled: cfg.headNodEnabled,
+            nodDoubleRequired: cfg.headNodDoubleRequired,
+            nodSensitivity: cfg.headNodSensitivity,
+            shakeEnabled: cfg.headShakeEnabled,
+            shakeSensitivity: cfg.headShakeSensitivity,
+            cooldownSeconds: cfg.gestureCooldownSeconds
+        ) {
+            lastGestureLabel = detected == .nod ? "Head Nod" : "Head Shake"
+            onGesture?(detected)
         }
     }
 }

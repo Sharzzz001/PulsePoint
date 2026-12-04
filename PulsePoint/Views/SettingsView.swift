@@ -40,6 +40,27 @@ struct SettingsView: View {
                         Slider(value: $settings.triggers.speechRate, in: 0.35...0.65, step: 0.02)
                     }
 
+                    VStack(alignment: .leading) {
+                        Text("Cue Speech Level: \(Int((settings.triggers.cueSpeechVolume * 100).rounded()))%")
+                            .font(.subheadline)
+                        Slider(value: $settings.triggers.cueSpeechVolume, in: 0.20...1.00, step: 0.05)
+                    }
+
+                    Toggle("Remember & Restore Volume After Sleep", isOn: $settings.triggers.rememberVolumeAfterSleep)
+
+                    if let savedVol = settings.savedSystemVolume {
+                        HStack {
+                            Text("Remembered Device Volume: \(Int((savedVol * 100).rounded()))%")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Use Current") {
+                                coordinator.audioCoordinator.saveCurrentSystemVolumeExplicitly()
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    }
+
                     Button("Speak Audio Test") {
                         coordinator.speakCurrentHeartRate(source: .manualTest)
                     }

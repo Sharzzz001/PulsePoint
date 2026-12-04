@@ -14,6 +14,11 @@ struct VolumePressTracker: Sendable {
         lastVolume = initialVolume
     }
 
+    mutating func syncBaselineVolume(_ volume: Float) {
+        lastVolume = volume
+        lastPressTime = nil
+    }
+
     mutating func registerVolumeChange(
         newVolume: Float,
         timestamp: Date,
@@ -42,10 +47,33 @@ struct VolumePressTracker: Sendable {
     }
 }
 
-/// Observes AVAudioSession.outputVolume via KVO while active playback keeps background session alive.
+/// Nonisolated KVO bridge preventing Swift 6 @MainActor executor traps when AVAudioSession notifies off-main.
+final class VolumeKVOBridge: NSObject, @unchecked Sendable {
+    private var observation: NSKeyValueObservation?
+
+    func startObserving(onVolumeChanged: @escaping @Sendable (Float, Date) -> Void) {
+        stopObserving()
+        let session = AVAudioSession.sharedInstance()
+        observation = session.observe(\.outputVolume, options: [.new]) { @Sendable _, change in
+            guard let newVolume = change.newValue else { return }
+            onVolumeChanged(newVolume, Date())
+        }
+    }
+
+    func stopObserving() {
+        observation?.invalidate()
+        observation = nil
+    }
+
+    deinit {
+        stopObserving()
+    }
+}
+
+/// Observes AVAudioSession.outputVolume via nonisolated KVO while active playback keeps background session alive.
 @Observable
 @MainActor
-final class VolumeDoublePressDetector: NSObject {
+final class VolumeDoublePressDetector {
     private(set) var isObserving: Bool = false
     private(set) var currentVolume: Float = AVAudioSession.sharedInstance().outputVolume
 
@@ -53,10 +81,15 @@ final class VolumeDoublePressDetector: NSObject {
         currentVolume <= 0.02 || currentVolume >= 0.98
     }
 
-    private var observation: NSKeyValueObservation?
+    private let bridge = VolumeKVOBridge()
     private var tracker = VolumePressTracker()
     private var config = TriggerConfiguration()
     private var onDoublePress: (() -> Void)?
+    private var shouldIgnoreProgrammaticChange: (() -> Bool)?
+
+    func attachIgnorePredicate(_ predicate: @escaping () -> Bool) {
+        self.shouldIgnoreProgrammaticChange = predicate
+    }
 
     func updateConfiguration(_ config: TriggerConfiguration) {
         self.config = config
@@ -67,17 +100,18 @@ final class VolumeDoublePressDetector: NSObject {
         self.onDoublePress = onDoublePress
         guard !isObserving else { return }
 
-        let session = AVAudioSession.sharedInstance()
-        currentVolume = session.outputVolume
+        currentVolume = AVAudioSession.sharedInstance().outputVolume
         tracker.reset(initialVolume: currentVolume)
         isObserving = true
 
-        observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
-            guard let newVolume = change.newValue else { return }
-            let now = Date()
+        bridge.startObserving { @Sendable [weak self] newVolume, now in
             Task { @MainActor [weak self] in
                 guard let self, self.isObserving else { return }
                 self.currentVolume = newVolume
+                if self.shouldIgnoreProgrammaticChange?() == true {
+                    self.tracker.syncBaselineVolume(newVolume)
+                    return
+                }
                 guard self.config.volumeDoublePressEnabled else { return }
                 if self.tracker.registerVolumeChange(
                     newVolume: newVolume,
@@ -94,8 +128,7 @@ final class VolumeDoublePressDetector: NSObject {
     func stop() {
         guard isObserving else { return }
         isObserving = false
-        observation?.invalidate()
-        observation = nil
+        bridge.stopObserving()
         onDoublePress = nil
     }
 }

@@ -76,9 +76,11 @@ struct TriggerConfiguration: Codable, Equatable, Sendable {
     var intervalValue: Int = 60
     var intervalUnit: IntervalCadenceUnit = .seconds
 
-    // Speech formatting & voice
+    // Speech formatting, voice & volume memory
     var speechFormat: SpeechFormat = .bpmAndZone
     var speechRate: Float = 0.50
+    var cueSpeechVolume: Float = 0.85
+    var rememberVolumeAfterSleep: Bool = true
 
     // Zero-touch zone transitions & guardrails
     var zoneChangeAlertsEnabled: Bool = true
@@ -141,6 +143,7 @@ final class SettingsStore {
         static let zoneInputs = "pulsepoint.zone_inputs.v1"
         static let zones = "pulsepoint.zones.v1"
         static let onboarded = "pulsepoint.onboarded.v1"
+        static let savedSystemVolume = "pulsepoint.saved_system_volume.v1"
     }
 
     private let defaults: UserDefaults
@@ -161,6 +164,16 @@ final class SettingsStore {
         didSet { defaults.set(hasCompletedZoneSetup, forKey: Keys.onboarded) }
     }
 
+    var savedSystemVolume: Float? {
+        didSet {
+            if let savedSystemVolume {
+                defaults.set(savedSystemVolume, forKey: Keys.savedSystemVolume)
+            } else {
+                defaults.removeObject(forKey: Keys.savedSystemVolume)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -175,6 +188,11 @@ final class SettingsStore {
         self.zoneInputs = loadedInputs
         self.zones = loadedZones
         self.hasCompletedZoneSetup = defaults.bool(forKey: Keys.onboarded)
+        if defaults.object(forKey: Keys.savedSystemVolume) != nil {
+            self.savedSystemVolume = defaults.float(forKey: Keys.savedSystemVolume)
+        } else {
+            self.savedSystemVolume = nil
+        }
     }
 
     func applyZoneQuestionnaire(_ inputs: ZoneQuestionnaireInputs, customZones: [HeartRateZoneDefinition]? = nil) {

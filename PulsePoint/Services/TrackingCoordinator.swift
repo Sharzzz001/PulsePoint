@@ -31,7 +31,7 @@ struct CueFormattingAndZoneState: Sendable {
         case .bpmOnly:
             core = "\(roundedBPM) BPM"
         case .bpmAndZone:
-            core = "\(roundedBPM), Zone \(zone.number), \(zone.name)"
+            core = "\(roundedBPM), Zone \(zone.number)"
         case .bpmZoneAndElapsed:
             let mins = Int(elapsed) / 60
             let secs = Int(elapsed) % 60
@@ -124,7 +124,7 @@ final class TrackingCoordinator {
     static let shared = TrackingCoordinator()
 
     let settings: SettingsStore
-    let audioCoordinator = AudioCoordinator()
+    let audioCoordinator: AudioCoordinator
     let headMotionDetector = HeadMotionDetector()
     let volumeDetector = VolumeDoublePressDetector()
     let stationaryTracker = StationaryMotionTracker()
@@ -167,6 +167,11 @@ final class TrackingCoordinator {
 
     init(settings: SettingsStore = .shared) {
         self.settings = settings
+        let audio = AudioCoordinator(settings: settings)
+        self.audioCoordinator = audio
+        self.volumeDetector.attachIgnorePredicate { [weak audio] in
+            audio?.isRestoringSystemVolume ?? false
+        }
     }
 
     func attachModelContext(_ context: ModelContext) {
@@ -289,7 +294,7 @@ final class TrackingCoordinator {
                 prefix: prefix
             )
             if speakAloud {
-                audioCoordinator.speak(phrase, rate: cfg.speechRate)
+                audioCoordinator.speak(phrase, rate: cfg.speechRate, volume: cfg.cueSpeechVolume)
             }
             logCue(source: source, bpm: bpm, zoneNumber: zone.number, text: phrase)
             return phrase
@@ -304,7 +309,7 @@ final class TrackingCoordinator {
                 prefix: "Audio test"
             )
             if speakAloud {
-                audioCoordinator.speak(phrase, rate: cfg.speechRate)
+                audioCoordinator.speak(phrase, rate: cfg.speechRate, volume: cfg.cueSpeechVolume)
             }
             return phrase
         } else {
@@ -410,7 +415,11 @@ final class TrackingCoordinator {
             if cfg.restHighHRAlertEnabled && stationary && Int(bpm.rounded()) >= cfg.restHighHRThresholdBPM {
                 if reading.timestamp.timeIntervalSince(lastRestHighAlertTime) >= 60.0 {
                     lastRestHighAlertTime = reading.timestamp
-                    audioCoordinator.speak("Elevated resting heart rate, \(Int(bpm.rounded())) BPM", rate: cfg.speechRate)
+                    audioCoordinator.speak(
+                        "Elevated resting heart rate, \(Int(bpm.rounded())) BPM",
+                        rate: cfg.speechRate,
+                        volume: cfg.cueSpeechVolume
+                    )
                 }
             }
         }

@@ -81,11 +81,44 @@ final class TriggerTimingTests: XCTestCase {
         )
         XCTAssertEqual(
             CueFormattingAndZoneState.formatCueText(bpm: 152.4, zone: z3, elapsed: 125, format: .bpmAndZone),
-            "152, Zone 3, Tempo"
+            "152, Zone 3"
         )
         XCTAssertEqual(
             CueFormattingAndZoneState.formatCueText(bpm: 152.4, zone: z3, elapsed: 125, format: .bpmZoneAndElapsed),
             "152, Zone 3, 2 minutes"
         )
+    }
+
+    func testVolumeMemoryDetectsPostSleepMaxSpikeAndPreservesUserChanges() {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        var guardState = SystemVolumeGuard(rememberedVolume: 0.45)
+
+        // Normal user adjustment while awake updates saved volume
+        XCTAssertNil(guardState.processObservedVolume(
+            0.50,
+            at: base.addingTimeInterval(10),
+            rememberEnabled: true,
+            isProgrammaticRestore: false
+        ))
+        XCTAssertEqual(guardState.rememberedVolume ?? 0, 0.50, accuracy: 0.001)
+
+        // Wake / route reconnect transition followed by spike to 1.0 returns 0.50 to restore
+        guardState.markWakeOrRouteTransition(at: base.addingTimeInterval(60))
+        let restore = guardState.processObservedVolume(
+            1.0,
+            at: base.addingTimeInterval(61),
+            rememberEnabled: true,
+            isProgrammaticRestore: false
+        )
+        XCTAssertEqual(restore ?? 0, 0.50, accuracy: 0.001)
+        XCTAssertEqual(guardState.rememberedVolume ?? 0, 0.50, accuracy: 0.001)
+
+        // Programmatic restore event is ignored so it doesn't loop or overwrite
+        XCTAssertNil(guardState.processObservedVolume(
+            0.50,
+            at: base.addingTimeInterval(61.2),
+            rememberEnabled: true,
+            isProgrammaticRestore: true
+        ))
     }
 }

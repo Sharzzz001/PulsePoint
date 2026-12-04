@@ -1,5 +1,23 @@
+import MediaPlayer
 import SwiftData
 import SwiftUI
+
+private struct SystemVolumeAnchorView: UIViewRepresentable {
+    @Environment(TrackingCoordinator.self) private var coordinator
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 10, height: 10))
+        view.showsVolumeSlider = true
+        view.alpha = 0.01
+        let audio = coordinator.audioCoordinator
+        Task { @MainActor in
+            audio.attachVolumeView(view)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
 
 enum RootTab: Int, Hashable {
     case home = 0
@@ -52,6 +70,11 @@ struct PulsePointApp: App {
                         Label("Events", systemImage: "list.bullet.rectangle.portrait")
                     }
                     .tag(RootTab.events)
+            }
+            .overlay(alignment: .topLeading) {
+                SystemVolumeAnchorView()
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
             }
             .environment(coordinator)
             .sheet(isPresented: $showZoneWizard) {
