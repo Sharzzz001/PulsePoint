@@ -81,7 +81,6 @@ jobs:
           (cd dist/healthkit && zip -qr ../PulsePoint-HealthKit-unsigned.ipa Payload)
 
       - name: Optional Signed HealthKit IPA (when Apple Developer secrets exist)
-        if: ${{ secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_PROVISIONING_PROFILE != '' }}
         env:
           P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -89,6 +88,10 @@ jobs:
           KEYCHAIN_PASSWORD: temp_ci_keychain_password
         run: |
           set -euo pipefail
+          if [ -z "${P12_BASE64:-}" ] || [ -z "${PROFILE_BASE64:-}" ]; then
+            echo "Apple Developer signing secrets not set; skipping signed IPA export."
+            exit 0
+          fi
           echo "$P12_BASE64" | base64 --decode > cert.p12
           echo "$PROFILE_BASE64" | base64 --decode > profile.mobileprovision
 
